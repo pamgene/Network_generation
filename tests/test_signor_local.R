@@ -50,17 +50,21 @@ check("an HTML error page is refused", fails("<html>\n<b>Fatal error</b>", "lack
 check("missing snapshot names the builder command",
       grepl("build_signor_snapshot.R mouse", try(signor_snapshot("mouse", tempdir()), silent = TRUE)))
 
-# ---- source switch and compartment fallback (real snapshot, no SIGNOR call) ----
+# ---- source switch and compartments (real snapshot, no SIGNOR call) ----
 source("R/signor_hybrid.R"); source("R/signor_pathways.R"); source("R/signor_pipeline.R")
 signor_get <- function(url, ...) stop("SIGNOR API called: ", url)
-signor_web_compartments <- function(ids, ...) list(ok = FALSE, message = "website down")
+check("a missing compartment table names the builder script", grepl("build_signor_compartments.R", try(signor_compartment_table(tempfile()), silent = TRUE)))
+real <- signor_compartment_table()
+check("compartment table: one known compartment per entity", !anyDuplicated(real$uniprot) && all(real$compartment %in% c("extracellular", "receptor", "cytoplasm", "nucleus")))
+check("compartment table covers every UKAdb kinase SIGNOR knows",
+      all(intersect(networkPlot::ukadb_kinases()$uniprot, signor_snapshot_uniprot_ids()) %in% real$uniprot))
 signor_compartment_table <- function() tibble(uniprot = "P04626", compartment = "receptor")
 input <- tibble(uniprot = c("P04626", "P12931", "P31749", "P42336"), kinase_name = uniprot, kinase_statistic = 1, specificity = 1)
 net <- signor_hybrid_network(input, tempfile())
 nt <- signor_nodes_table(net)
 check("local source builds a network without any SIGNOR call", nrow(nt) >= 4 && grepl("^SIGNOR snapshot of [0-9-]+ \\(human\\)$", net$source))
-check("website down: saved compartment when there is one", nt$compartment[nt$id == "P04626"] == "receptor")
-check("website down: otherwise cytoplasm, marked as not known", nt$compartment[nt$id == "P12931"] == "cytoplasm (not known)")
+check("compartment comes from the table", nt$compartment[nt$id == "P04626"] == "receptor")
+check("not in the table: cytoplasm, marked as not known", nt$compartment[nt$id == "P12931"] == "cytoplasm (not known)")
 w <- signor_network_widget(net$nodes, net$edges, net$relations, "kinase_statistic", "s", c(s = "kinase_statistic"))
 lab <- Filter(function(e) inherits(e, "visNetwork"), w)[[1]]$x$nodes$label
 check("the page marks these nodes with * and explains it",

@@ -20,4 +20,4 @@ The SIGNOR network is built from a downloaded copy of SIGNOR (`data/signor_human
 - The relation source becomes a setting, `signor_source = "local"` (default) or `"api"`. Built 2026-12-17; both sources gave the same review networks.
 - Runs are reproducible for a given snapshot. Someone has to refresh it: run the drift check from time to time, and the builder when it reports differences.
 - The snapshot adds about 7 MB to the repo per refresh.
-- Node compartments still come from the SIGNOR website, with a saved table as fallback (`data/signor_compartments.csv`).
+- Node compartments also come from a saved table (`data/signor_compartments.csv`), not from a website lookup per run (changed 2026-12-17). The website's multi-protein search page was broken for weeks, and a compartment doesn't depend on the other proteins in the query. `tools/build_signor_compartments.R` updates the table.

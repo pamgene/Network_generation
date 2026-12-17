@@ -224,14 +224,12 @@ hybrid_terminal_phenotypes <- function(hb, min_kinases = 2, max_phenotypes = 10)
 # ---- SIGNOR search + build --------------------------------------------------------------------------
 
 # Level 1 and level 2 of the input kinases from the SIGNOR source (signor_search(), R/signor_local.R), build the hybrid and its tables: relations (+ tier rule), drawn edges, nodes (roles, input stats, compartments).
-# compartments = FALSE skips the website lookup (bulk analyses that don't draw the network).
 # terminal_phenotypes = TRUE adds phenotypes linked to several network kinases (R28); they get
-# role "phenotype" and compartment "phenotype" (the website gives compartments for molecules only).
-# Compartments: website lookup for the node set when it succeeds and shows the same relations as the SIGNOR
-# source, otherwise the saved table; a node in neither is put in the cytoplasm with compartment_known = FALSE.
+# role "phenotype" and compartment "phenotype" (SIGNOR gives compartments for molecules only).
+# Compartments come from the saved table; a node not in it is put in the cytoplasm with compartment_known = FALSE.
 # tax_id, min_edge_score: which relations may be used, see filter_relations(). Filtering the responses gives the same network as filtering SIGNOR itself: a bridge path links two input kinases,
 # so its bridge is in the level-2 response either way.
-signor_hybrid_network <- function(input, cache_dir, compartments = TRUE, terminal_phenotypes = FALSE,
+signor_hybrid_network <- function(input, cache_dir, terminal_phenotypes = FALSE,
                                   min_kinases_per_phenotype = 2, max_phenotypes = 10, tax_id = NULL,
                                   min_edge_score = 0, signor_source = "local", organism = "human") {
   search <- function(ids, level) signor_search(ids, level, signor_source, organism, cache_dir)
@@ -264,18 +262,8 @@ signor_hybrid_network <- function(input, cache_dir, compartments = TRUE, termina
     dplyr::left_join(dplyr::rename(input, id = uniprot), by = "id") %>%
     dplyr::rename(uniprot = id)
 
-  ids <- nodes$uniprot[nodes$role != "phenotype"]
-  if (compartments) {
-    web <- signor_web_compartments(ids, cache_dir, organism = organism)
-    check <- signor_web_cross_check(web, if (web$ok) search(ids, 1)$relations)
-    known <- if (check$ok) web$compartments else signor_compartment_table()
-  } else {
-    web <- NULL
-    check <- list(ok = NA, text = "not run (compartments = FALSE)")
-    known <- tibble::tibble(uniprot = ids, compartment = "not looked up")
-  }
   nodes <- nodes %>%
-    dplyr::left_join(dplyr::select(known, uniprot, compartment), by = "uniprot") %>%
+    dplyr::left_join(dplyr::select(signor_compartment_table(), uniprot, compartment), by = "uniprot") %>%
     dplyr::mutate(compartment_known = role == "phenotype" | !is.na(compartment),
                   compartment = ifelse(role == "phenotype", "phenotype", dplyr::coalesce(compartment, "cytoplasm"))) %>%
     dplyr::arrange(factor(role, c("core", "attached extra", "module", "bridge", "phenotype")), round, module, name)
@@ -289,7 +277,7 @@ signor_hybrid_network <- function(input, cache_dir, compartments = TRUE, termina
       TRUE ~ "not in the bridged network"))
   stopifnot(!any(relations$IDA == relations$IDB))
   list(res1 = res1, res2 = res2, hb = hb, relations = relations, edges = edges, nodes = nodes,
-       input_status = input_status, web = web, web_check = check, phenotypes = pheno,
+       input_status = input_status, phenotypes = pheno,
        source = signor_source_text(signor_source, organism, res2$date))
 }
 

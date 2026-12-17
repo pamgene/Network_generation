@@ -178,7 +178,7 @@ run_signor_networks <- function(uka, result_path, spec_cutoff, perc_cutoff = 0, 
                                          n_input = nrow(input)))
       if (is.null(pathway_table)) pathway_table <- networkPlot::reactome_v2_pathway_table()
       if (is.null(signor_ids)) signor_ids <- signor_known_proteins(signor_source, organism, cache_dir)
-      net <- signor_hybrid_network(input, cache_dir, compartments = TRUE, terminal_phenotypes = TRUE,
+      net <- signor_hybrid_network(input, cache_dir, terminal_phenotypes = TRUE,
                                    min_kinases_per_phenotype = min_kinases_per_phenotype, max_phenotypes = max_phenotypes,
                                    tax_id = tax_id, min_edge_score = min_edge_score, signor_source = signor_source, organism = organism)
       nodes_tab <- signor_nodes_table(net)

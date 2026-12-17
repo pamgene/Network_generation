@@ -186,7 +186,7 @@ This repo is the workspace that runs the analysis on new data. The SIGNOR code i
 | `R/signor_input.R`, `R/signor_pathways.R`, `R/signor_pipeline.R`, `tests/test_signor_pipeline.R` | SIGNOR step of `plot_networks.Rmd`: input filter (mirrors networkGen `uka_top()`), pathways (by networkPlot), outputs into `networks_signor_<parameters>/` |
 | `R/signor_local.R`, `tests/test_signor_local.R` | SIGNOR's search modes computed from the SIGNOR snapshot, and the switch between snapshot and API |
 | `data/signor_human_snapshot.tsv.gz`, `data/signor_human_snapshot_info.txt` | SIGNOR snapshot: the downloaded human SIGNOR network, and its download date |
-| `data/signor_compartments.csv`, `tools/build_signor_compartments.R` | saved SIGNOR compartments, used when the website lookup fails, and the script that updates them |
+| `data/signor_compartments.csv`, `tools/build_signor_compartments.R` | SIGNOR compartments of the network's proteins, and the script that updates them |
 | `tools/build_signor_snapshot.R` | downloads a new SIGNOR snapshot; run by hand |
 | `tools/check_signor_local_vs_api.R`, `tools/signor_drift_sets.csv` | local–API drift check: is the snapshot still up to date? Run by hand from time to time; result in `review/signor_drift/` |
 | `tools/build_reactome_pathway_table.R` | rebuilds the Reactome v2 table and its annotation from the Reactome flat files and the Reactome ContentService; run by hand, not by the pipeline: `Rscript tools/build_reactome_pathway_table.R <reactome folder> [<release>]` |

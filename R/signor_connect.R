@@ -9,8 +9,7 @@
 # The relations are taken as returned, minus self-loops (IDA == IDB, e.g. autophosphorylation).
 #
 # Node compartments (extracellular / receptor / cytoplasm / nucleus) are not in the REST API;
-# they are read from the website's search result page (search_result.php, undocumented),
-# see signor_web_compartments(), with a saved table as fallback (signor_compartment_table()).
+# they come from a saved table, see signor_compartment_table().
 
 SIGNOR_BASE <- "https://signor.uniroma2.it/getData.php"
 SIGNOR_UA   <- "PamGene Network_generation SIGNOR prototype (R httr; www.pamgene.com)"
@@ -78,7 +77,6 @@ signor_parse <- function(body) {
   dplyr::mutate(out, SCORE = suppressWarnings(as.numeric(SCORE)))
 }
 
-SIGNOR_SEARCH_URL <- "https://signor.uniroma2.it/search_result.php"
 # Band order of the layered network, top to bottom, with band label and shading.
 COMPARTMENT_BANDS <- tibble::tribble(
   ~compartment,        ~label,                                   ~fill,
@@ -89,80 +87,10 @@ COMPARTMENT_BANDS <- tibble::tribble(
   "phenotype",         "Phenotypes",                             "#f3e9f7"
 )
 
-# Compartments as the SIGNOR website draws them, from the "search" result page for `ids`
-# (POST search_result.php, the form behind the website's connect search). The page's inline JS
-# fills `extracellular`, `receptors` and `factors` (transcription factors, drawn on the nucleus
-# in the site's graphSignor.js); every other node is cytoplasm. The hidden `relation_list` field
-# lists the SIGNOR IDs of the relations the page shows.
-# Only the extracted part is cached (the page is ~3 MB), under the MD5 of URL + form; a page
-# that cannot be parsed is not cached, so the next run tries again. Never throws: returns
-# list(ok, message, compartments = tibble(uniprot, compartment), relation_ids, url, retrieved).
-signor_web_compartments <- function(ids, cache_dir, multi = "connect", pause = 1, timeout = 120, organism = "human") {
-  ids  <- sort(unique(ids))
-  form <- list(organism = organism, beta = "3.0", multi = multi, entity = paste(ids, collapse = ","))
-  key  <- digest::digest(paste(c(SIGNOR_SEARCH_URL, multi, if (organism != "human") organism, form$entity), collapse = " "), algo = "md5", serialize = FALSE)
-  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-  body_file <- file.path(cache_dir, paste0(key, "_web.txt"))
-  meta_file <- file.path(cache_dir, paste0(key, "_web.json"))
-  fail <- function(msg, retrieved = NA_character_) {
-    list(ok = FALSE, message = msg, compartments = tibble::tibble(uniprot = character(), compartment = character()),
-         relation_ids = character(), url = SIGNOR_SEARCH_URL, retrieved = retrieved)
-  }
-
-  if (file.exists(body_file) && file.exists(meta_file)) {
-    extract <- readr::read_file(body_file)
-    retrieved <- jsonlite::read_json(meta_file)$retrieved
-  } else {
-    page <- tryCatch({
-      resp <- httr::POST(SIGNOR_SEARCH_URL, body = form, encode = "form",
-                         httr::user_agent(SIGNOR_UA), httr::timeout(timeout))
-      httr::stop_for_status(resp, task = "load the SIGNOR search page")
-      httr::content(resp, as = "text", encoding = "UTF-8")
-    }, error = function(e) e)
-    Sys.sleep(pause)
-    retrieved <- format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
-    if (inherits(page, "error")) return(fail(paste("request failed:", conditionMessage(page)), retrieved))
-    if (!grepl("var extracellular", page, fixed = TRUE) || !grepl("name='relation_list'", page, fixed = TRUE))
-      return(fail("search page has no layer arrays / relation_list (layout changed?)", retrieved))
-    pushes  <- regmatches(page, gregexpr("(extracellular|receptors|factors)\\.push\\('[^']*'\\);", page))[[1]]
-    rel_tag <- regmatches(page, regexpr("name='relation_list' value='[^']*'", page))
-    extract <- paste(c(pushes, rel_tag), collapse = "\n")
-    readr::write_file(extract, body_file)
-    jsonlite::write_json(list(url = SIGNOR_SEARCH_URL, form = form, retrieved = retrieved), meta_file, auto_unbox = TRUE)
-  }
-
-  layer_ids <- function(arr) {
-    m <- regmatches(extract, gregexpr(paste0(arr, "\\.push\\('[^']*'\\)"), extract))[[1]]
-    sub(".*\\('([^']*)'\\)$", "\\1", m)
-  }
-  rel <- regmatches(extract, regexpr("name='relation_list' value='[^']*'", extract))
-  if (length(rel) == 0) return(fail("cached search page extract has no relation_list", retrieved))
-  rel <- sub("^name='relation_list' value='", "", sub("'$", "", rel))
-  ext <- layer_ids("extracellular"); rec <- layer_ids("receptors"); fac <- layer_ids("factors")
-  list(ok = TRUE, message = "",
-       compartments = tibble::tibble(
-         uniprot = ids,
-         compartment = dplyr::case_when(ids %in% ext ~ "extracellular", ids %in% rec ~ "receptor",
-                                        ids %in% fac ~ "nucleus", TRUE ~ "cytoplasm")),
-       relation_ids = strsplit(rel, ",", fixed = TRUE)[[1]], url = SIGNOR_SEARCH_URL, retrieved = retrieved)
-}
-
-# Saved compartments (data/signor_compartments.csv, written by tools/build_signor_compartments.R).
+# Compartments as the SIGNOR website draws them, human (written by tools/build_signor_compartments.R).
 signor_compartment_table <- function(file = "data/signor_compartments.csv") {
-  if (!file.exists(file)) return(tibble::tibble(uniprot = character(), compartment = character()))
+  if (!file.exists(file)) stop("No compartment table ", file, ". Build it with tools/build_signor_compartments.R", call. = FALSE)
   readr::read_csv(file, show_col_types = FALSE, col_types = readr::cols(.default = "c"))
-}
-
-# Compares the web page's relation_list with the API's raw SIGNOR_IDs (self-loops included).
-signor_web_cross_check <- function(web, raw) {
-  if (!web$ok) return(list(ok = FALSE, text = paste("not run:", web$message)))
-  api <- raw$SIGNOR_ID
-  if (setequal(web$relation_ids, api) && length(web$relation_ids) == length(api))
-    return(list(ok = TRUE, text = sprintf("passed: web relation_list = API SIGNOR_IDs (%d relations, self-loops included)",
-                                          length(api))))
-  list(ok = FALSE, text = sprintf("failed: web %d relations, API %d; %d only on web, %d only in API",
-                                  length(web$relation_ids), length(api),
-                                  length(setdiff(web$relation_ids, api)), length(setdiff(api, web$relation_ids))))
 }
 
 pubmed_url   <- function(pmid) paste0("https://pubmed.ncbi.nlm.nih.gov/", pmid, "/")

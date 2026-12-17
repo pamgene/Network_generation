@@ -91,7 +91,7 @@ The comparison of local and API results for SIGNOR's search modes (levels 1–3)
 _Avoid_: drift check (alone), validation
 
 **Compartment table**:
-Saved SIGNOR website compartments (extracellular / receptor / cytoplasm / nucleus) per UniProt ID, at least for the UKAdb kinases; the fallback when the website lookup fails.
+Saved SIGNOR website compartments (extracellular / receptor / cytoplasm / nucleus) per UniProt ID, for the UKAdb kinases and their direct SIGNOR partners; the source of every node's compartment.
 
 ### PCSF network
 
