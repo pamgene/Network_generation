@@ -29,62 +29,23 @@ list_network_runs <- function(result_path) {
     dplyr::select(folder, label, condition, spec_cutoff, nodes_file, edges_file, wc_file)
 }
 
-# Enrich every network (Enrichr -> Reactome), reconcile pathway picks across
-# comparisons, then write one interactive HTML per network into
-# <folder>/Network_html/. Pathway CSVs go to <folder>/Network_pathways/.
-# refresh = FALSE reuses existing pathway CSVs instead of re-querying Enrichr,
-# so re-running only queries the networks whose enrichment is still missing.
-# Each Enrichr query times out after `timeout` seconds and is tried `tries` times.
-enrich_and_plot_runs <- function(runs, min_hits = 2, theme = networkPlot::networkplot_theme(),
-                                 refresh = FALSE, timeout = 120, tries = 3) {
-  refs <- networkPlot::reactome_postprocess(networkPlot::reactome_refs())
+# Pathway-enrich every network (networkPlot::enrich_network(): one-sided Fisher + BH on Reactome v2,
+# input kinases only, background = UKAdb kinases in the interactome and in >= 1 tested pathway),
+# then write one interactive HTML per network into <folder>/Network_html/.
+# Pathway CSVs go to <folder>/Network_pathways/. `interactome_ids`: the proteins of the PPI network
+# the networks were built on (NULL = no interactome restriction). `...` goes to enrich_network().
+enrich_and_plot_runs <- function(runs, interactome_ids = NULL, theme = networkPlot::networkplot_theme(), ...) {
   read <- function(f) readr::read_csv(f, show_col_types = FALSE)
-  pathways_file <- function(run) {
-    file.path(run$folder, "Network_pathways", paste0("pathways_", run$label, ".csv"))
-  }
-
-  # enrichR queries via httr, which otherwise waits forever on a stalled request
-  old_config <- httr::set_config(httr::timeout(timeout))
-  on.exit(httr::set_config(old_config, override = TRUE), add = TRUE)
-
-  # 1. enrich each network
+  pathway_table <- networkPlot::reactome_v2_pathway_table()
   for (i in seq_len(nrow(runs))) {
     run <- runs[i, ]
-    message("Enriching: ", run$label, "  [", basename(run$folder), "]")
-    for (attempt in seq_len(tries)) {
-      ok <- tryCatch({
-        networkPlot::enrich_network(read(run$nodes_file), min_hits = min_hits, postprocess = refs,
-                                    out_dir = run$folder, label = run$label, refresh = refresh)
-        TRUE
-      }, error = function(e) {
-        message("  Attempt ", attempt, "/", tries, " failed: ", conditionMessage(e))
-        FALSE
-      })
-      if (ok) break
-    }
-  }
-
-  # 2. re-pick pathways so the same biology gets the same label across comparisons
-  runs %>%
-    dplyr::distinct(folder, spec_cutoff) %>%
-    purrr::pwalk(function(folder, spec_cutoff) networkPlot::reconcile_pathways_dir(folder, spec_cutoff))
-
-  # 3. plot each network with its (reconciled) pathways
-  for (i in seq_len(nrow(runs))) {
-    run <- runs[i, ]
-    nodes <- read(run$nodes_file)
-    if (file.exists(pathways_file(run))) {
-      # reads the reconciled pathway CSV back; no Enrichr query
-      nodes <- networkPlot::enrich_network(nodes, min_hits = min_hits, postprocess = refs,
-                                           out_dir = run$folder, label = run$label)$nodes
-    } else {
-      message("  No pathways for ", run$label, " -- HTML without pathway selection. ",
-              "Re-run this step to retry the enrichment.")
-    }
+    message("Enriching + plotting: ", run$label, "  [", basename(run$folder), "]")
+    nodes <- networkPlot::enrich_network(read(run$nodes_file), out_dir = run$folder, label = run$label,
+                                         pathway_table = pathway_table, interactome_ids = interactome_ids, ...)$nodes
     title <- paste0(run$condition, " - Network with specificity cutoff = ", run$spec_cutoff,
                     ", Number of nodes = ", nrow(nodes))
     clusters <- if (file.exists(run$wc_file)) read(run$wc_file) else NULL
-    widget <- networkPlot::plot_network(nodes,read(run$edges_file), title,
+    widget <- networkPlot::plot_network(nodes, read(run$edges_file), title,
                                         clusters = clusters, theme = theme)
     path <- networkPlot::save_network_html(
       widget, run$folder, paste0(gsub("[^A-Za-z0-9._-]", "_", run$label), ".html")
@@ -96,20 +57,33 @@ enrich_and_plot_runs <- function(runs, min_hits = 2, theme = networkPlot::networ
   invisible(runs)
 }
 
-# Kinase x pathway heatmaps, one set per parameter folder, written to
+# Kinase x pathway heatmaps (layout "wrapped" or "classic"), one set per parameter folder, written to
 # <folder>/heatmaps/ -- not networkPlot's default
 # kinase_pathway_heatmaps/spec_<cutoff>/, which pushes the pairwise-overlap
 # PNG paths past Windows' 260-character limit. Each parameter folder holds a
 # single spec_cutoff, so no spec subfolder is needed.
-plot_heatmaps_runs <- function(runs, min_kinases = 3) {
+# `pair_groups`: comparison -> group (uka_pair_groups()); pair figures only within one group.
+plot_heatmaps_runs <- function(runs, min_kinases = 3, layout = "wrapped", pair_groups = NULL) {
   runs %>%
     dplyr::distinct(folder, spec_cutoff) %>%
     purrr::pwalk(function(folder, spec_cutoff) {
       tryCatch(
-        networkPlot::plot_pathway_heatmaps_dir(folder, spec_cutoff, min_kinases = min_kinases,
+        networkPlot::plot_pathway_heatmaps_dir(folder, spec_cutoff, min_kinases = min_kinases, layout = layout,
+                                               pair_groups = pair_groups,
                                                out_dir = file.path(folder, "heatmaps")),
         error = function(e) message("No heatmaps for ", folder, " spec ", spec_cutoff, ": ",
                                     conditionMessage(e))
       )
     })
+}
+
+# Comparison -> group for the pairwise heatmaps: UKA names a comparison `<group>_<contrast>`
+# (`Sgroup_contrast`), the group being the Supergroup (or the file's other grouping column, e.g.
+# `Test Condition`). Comparisons without that prefix get NA (no pair figures).
+uka_pair_groups <- function(uka, comparison_col = "Sgroup_contrast") {
+  if (!"contrast" %in% names(uka)) return(NULL)
+  d <- dplyr::distinct(uka, cmp = .data[[comparison_col]], .data$contrast)
+  suffix <- paste0("_", d$contrast)
+  grp <- ifelse(endsWith(d$cmp, suffix), substr(d$cmp, 1, nchar(d$cmp) - nchar(suffix)), NA_character_)
+  stats::setNames(grp, d$cmp)
 }

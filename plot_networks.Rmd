@@ -3,15 +3,8 @@ output: html_document
 editor_options:
   chunk_output_type: console
 ---
-Run chunk by chunk. Networks are built with `networkGen`, enriched and
-plotted with `networkPlot` (installed in this project's renv, R 4.3.0).
-
-Output layout, under `results/<input folder name>/<parameter folder>/`:
-
-- `nodes_*`, `edges_*`, `wc_df_*`, `missing_nodes_*` CSVs + `params.csv`
-- `Network_pathways/pathways_*.csv` (enrichment)
-- `Network_html/*.html` (interactive networks)
-- `heatmaps/*.png` (pairwise overlaps in `heatmaps/pairwise_overlaps/`)
+Makes kinase networks, pathways and pathway heatmaps from UKA results. User guide: `readme.md`.
+Run chunk by chunk (R 4.3.0): set the parameters, check the comparisons, run the pipeline.
 
 # Setup
 
@@ -19,9 +12,12 @@ Output layout, under `results/<input folder name>/<parameter folder>/`:
 library(tidyverse)
 library(networkGen)
 library(networkPlot)
-source("R/network_runs.R")
+for (f in c("network_runs", "signor_connect", "signor_hybrid", "signor_input", "signor_pathways",
+            "signor_pipeline", "network_pipeline")) {
+  source(file.path("R", paste0(f, ".R")))
+}
 
-# Optional: build networks in parallel (set once per session)
+# Optional: build PCSF networks in parallel (set once per session)
 # future::plan(future::multisession, workers = 4)
 ```
 
@@ -29,26 +25,46 @@ source("R/network_runs.R")
 
 ```{r}
 # Folder holding the UKA_<PTK|STK>_<nr>_<name>.csv exports
-input_folder <- "uka/190-147_TaylorPK_Pr01Ox"
+input_folder <- "uka/190-136_Calvanese-CP-Pr01"
 file_pattern <- "^UKA.*\\.csv$"
 
 result_path <- file.path("results", basename(input_folder))
 
+# Which networks to make: "signor" (default), "pcsf", or c("signor", "pcsf")
+networks <- "signor"
+# Also test the pathways on the UKA kinases directly, without a network?
+uka_pathways <- FALSE
+
 params <- list(
-  # network building (networkGen) -- vectors are gridded, one output folder per combination
-  spec_cutoff    = c(0.7),   # specificity score cutoff (> 0)
-  perc_cutoff    = 0,     # percentile-rank cutoff on the kinase statistic
-  rank_uka_abs   = TRUE,     # rank on |kinase statistic|
-  b              = 1,        # higher b = bigger network
-  w              = 2,        # higher w = isolated kinases dropped
+  # input kinases (all networks) -- vectors are gridded, one output folder per combination
   comparison_col = "Sgroup_contrast",
-  ppi_network    = list(string_12.5 = networkGen::string_12.5),  # name is used in the folder name
-  art_nodes      = NULL,     # e.g. c("BTK") -- artificial nodes to force into the network
-  art_lfc        = NULL,     # their LogFC values
-  # enrichment + plotting (networkPlot)
-  min_n_hits       = 3,      # min. network genes per pathway
+  spec_cutoff    = c(0.7),   # specificity score cutoff (> 0)
+  perc_cutoff    = 0,        # percentile-rank cutoff on the kinase statistic
+  rank_uka_abs   = TRUE,     # rank on |kinase statistic|
+
+  # SIGNOR networks: filters for a network that is too large, see "Make a large network readable" in
+  # readme.md. Try them in the network page first
+  min_abs_statistic = 0,     # minimum |kinase statistic| of an input kinase; 0 = off
+  min_edge_score    = 0,     # minimum SIGNOR score of a relation, e.g. 0.3; 0 = off
+  tax_id            = NULL,  # systems a relation was observed in, e.g. c(9606, -1) = human + in vitro; NULL = all
+
+  # PCSF networks
+  b           = 1,           # higher b = bigger network
+  w           = 2,           # higher w = isolated kinases dropped
+  ppi_network = list(string_12.5 = networkGen::string_12.5),  # name is used in the folder name
+  art_nodes   = NULL,        # e.g. c("BTK") -- artificial nodes to force into the network
+  art_lfc     = NULL,        # their LogFC values
   highlight_degree = 5,      # node border highlight from this degree on
-  min_n_kin        = 5       # min. kinases per pathway row in the heatmaps
+
+  # pathways
+  min_n_hits      = 3,       # min. input kinases per pathway to be selected
+  # pathways with mutant/defect or infection: "specific" drops the mutant/defect pathways whose kinases
+  # are all in their normal counterpart; "all" keeps all, "none" drops all
+  include_disease = "specific",
+
+  # heatmaps
+  min_n_kin      = 5,        # min. kinases per pathway in the heatmaps
+  heatmap_layout = "wrapped" # "wrapped" (one panel per pathway) or "classic"
 )
 stopifnot(all(params$spec_cutoff > 0))
 ```
@@ -90,54 +106,31 @@ if (nrow(dup) > 0) {
 }
 ```
 
-# Build networks
+# Run the pipeline
+
+Folders -> networks -> pathways -> heatmaps, for each kind of network in `networks`. One row per
+network in `status`; a network that fails is listed there and doesn't stop the others.
 
 ```{r}
-network_results <- run_network_grid(
-  uka,
-  clean_fn       = function(x) prep_uka(x, comparison_col = params$comparison_col),
-  comparison_col = params$comparison_col,
-  spec_cutoff    = params$spec_cutoff,
-  perc_cutoff    = params$perc_cutoff,
-  rank_uka_abs   = params$rank_uka_abs,
-  b              = params$b,
-  w              = params$w,
-  ppi_network    = params$ppi_network,
-  respath        = result_path,
-  art_nodes      = params$art_nodes,
-  art_lfc        = params$art_lfc
-)
-
-# Summary: which comparisons produced a network (NA = failed, see messages above)
-build_summary <- map_dfr(network_results, ~ tibble(
-  condition   = .x$meta$condition,
-  spec_cutoff = .x$meta$spec_cutoff,
-  n_nodes     = if (is.null(.x$result)) NA_integer_ else nrow(.x$result$nodes)
-))
-build_summary
-if (all(is.na(build_summary$n_nodes))) stop("No network could be built -- check the messages above.")
+status <- run_network_pipeline(uka, result_path, params, networks = networks, uka_pathways = uka_pathways)
+status
 ```
 
-# Enrichment + network HTMLs
+# Optional: repeat one step
 
-Works from the network CSVs on disk, so it can be re-run without rebuilding.
-`refresh = TRUE` re-queries Enrichr instead of reusing existing pathway CSVs.
-
-```{r}
-runs <- list_network_runs(result_path)
-if (nrow(runs) == 0) stop("No built networks (nodes_*.csv) found under ", result_path)
-runs %>% select(folder, condition, spec_cutoff)
-
-enrich_and_plot_runs(
-  runs,
-  min_hits = params$min_n_hits,
-  theme    = networkplot_theme(highlight_degree = params$highlight_degree),
-  refresh  = FALSE
-)
-```
-
-# Pathway heatmaps
+Every step reads its input from the results folder, so it can be repeated without rebuilding networks.
 
 ```{r}
-plot_heatmaps_runs(runs, min_kinases = params$min_n_kin)
+pair_groups <- uka_pair_groups(uka, params$comparison_col)   # NULL = pair figures for every two comparisons
+
+# SIGNOR heatmaps, e.g. with another minimum number of kinases
+# plot_signor_heatmaps(file.path(result_path, "networks_signor_spec0.7"), min_kinases = 3, pair_groups = pair_groups)
+
+# PCSF: pathways + network pages, then heatmaps
+# runs <- list_network_runs(result_path)
+# ppi  <- params$ppi_network[[1]]
+# enrich_and_plot_runs(runs, interactome_ids = unique(c(ppi$head, ppi$tail)), min_n_hits = params$min_n_hits,
+#                      include_disease = params$include_disease,
+#                      theme = networkplot_theme(highlight_degree = params$highlight_degree))
+# plot_heatmaps_runs(runs, min_kinases = params$min_n_kin, layout = params$heatmap_layout, pair_groups = pair_groups)
 ```

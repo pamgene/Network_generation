@@ -1,0 +1,5 @@
+SIGNOR network: human
+Downloaded: 2026-12-16
+Source: https://signor.uniroma2.it/download_entity.php ("download all data")
+Relations: 43999
+License: CC BY 4.0, cite SIGNOR (Lo Surdo et al., Nucleic Acids Res 2023)
