@@ -1,4 +1,5 @@
-# SIGNOR's search modes computed from the SIGNOR snapshot in data/ instead of API calls
+# Where the relations come from: the SIGNOR snapshot in data/ (default) or the SIGNOR API, see
+# signor_search(). SIGNOR's search modes are computed from the snapshot instead of API calls
 # (plans/signor_local_network.md, R2-R6). The rule is the one the SIGNOR authors confirmed from
 # their code (docs/signor_networks.md, "SIGNOR search modes"); tools/check_signor_local_vs_api.R
 # compares it with the API. Needs R/signor_connect.R.
@@ -69,7 +70,39 @@ signor_connect_local <- function(ids, level = 1, snapshot = signor_snapshot()) {
   snapshot[snapshot$IDA %in% keep & snapshot$IDB %in% keep & snapshot$IDA != snapshot$IDB, ]
 }
 
+# Download date of a snapshot, from its info file.
+signor_snapshot_date <- function(organism = "human", dir = "data") {
+  info <- sub("[.]tsv[.]gz$", "_info.txt", signor_snapshot_file(organism, dir))
+  if (!file.exists(info)) return(NA_character_)
+  sub("^Downloaded: ", "", grep("^Downloaded:", readLines(info), value = TRUE))[1]
+}
+
 # UniProt IDs of every protein in the snapshot (local counterpart of signor_uniprot_ids()).
 signor_snapshot_uniprot_ids <- function(snapshot = signor_snapshot()) {
   unique(c(snapshot$IDA[snapshot$DATABASEA == "UNIPROT"], snapshot$IDB[snapshot$DATABASEB == "UNIPROT"]))
+}
+
+# ---- source switch: the same result from the snapshot or from the API ------------------------------
+
+SIGNOR_SOURCES <- c("local", "api")
+
+# SIGNOR's connect search for `ids`: list(relations = table as signor_parse(), date = of the data).
+# Sorted by SIGNOR ID, so both sources give the same tables and the same drawing.
+signor_search <- function(ids, level, signor_source = "local", organism = "human", cache_dir = signor_cache_dir()) {
+  by_id <- function(x) x[do.call(order, c(list(as.numeric(gsub("[^0-9]", "", x$SIGNOR_ID))), unname(as.list(x)), method = "radix")), ]
+  if (match.arg(signor_source, SIGNOR_SOURCES) == "local")
+    return(list(relations = by_id(signor_connect_local(ids, level, signor_snapshot(organism))), date = signor_snapshot_date(organism)))
+  res <- signor_get(signor_connect_url(ids, level, organism), cache_dir, timeout = 300)
+  list(relations = by_id(signor_parse(res$body)), date = substr(res$retrieved, 1, 10))
+}
+
+# UniProt IDs of the proteins SIGNOR knows. The API has one list, for human.
+signor_known_proteins <- function(signor_source = "local", organism = "human", cache_dir = signor_cache_dir()) {
+  if (match.arg(signor_source, SIGNOR_SOURCES) == "local") signor_snapshot_uniprot_ids(signor_snapshot(organism))
+  else signor_uniprot_ids(cache_dir)
+}
+
+# "SIGNOR snapshot of 2026-12-16 (human)": for the page and the parameter CSVs.
+signor_source_text <- function(signor_source, organism, date) {
+  sprintf("SIGNOR %s %s (%s)", if (signor_source == "local") "snapshot of" else "API, retrieved", date, organism)
 }

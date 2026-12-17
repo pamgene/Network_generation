@@ -10,22 +10,32 @@ Directed, literature-curated kinase networks from UKA results, built from [SIGNO
 
 | What | How | Documented? |
 |---|---|---|
-| Relations | REST API `getData.php?type=connect&proteins=<UniProt IDs>&level=<1/2/3>` | yes |
-| Compartment layers (extracellular / receptor / cytoplasm / nucleus) | website search page `search_result.php` (inline JS lists), cross-checked against the API relations | no |
-| Kinases SIGNOR knows (background of the enrichment) | REST API `getUniprotIDs.php` | yes |
+| Relations | **default:** the SIGNOR snapshot in `data/`, searched locally; with `signor_source = "api"`: REST API `getData.php?type=connect&proteins=<UniProt IDs>&level=<1/2/3>` | yes |
+| Compartment layers (extracellular / receptor / cytoplasm / nucleus) | website search page `search_result.php` (inline JS lists), cross-checked against the relations of the SIGNOR source; fallback: `data/signor_compartments.csv` | no |
+| Kinases SIGNOR knows (background of the enrichment) | the proteins in the snapshot; with `"api"`: REST API `getUniprotIDs.php` | yes |
 | SIGNOR pathways (alternative pathway set) | REST API `getPathwayData.php?description&relations` | yes |
 | Reactome v2 (default pathway set) | Reactome flat files, built offline into `data/` by `tools/build_reactome_pathway_table.R` | yes |
 
-Responses are cached per query: in `tools::R_user_dir("signor", "cache")`. There is no API key and no documented rate limit; requests are sent one at a time, 1 s apart.
+API and website responses are cached per query: in `tools::R_user_dir("signor", "cache")`. There is no API key and no documented rate limit; requests are sent one at a time, 1 s apart.
 
-### SIGNOR snapshot and local search (built, not yet used by the pipeline)
+### SIGNOR snapshot, local search and the source switch
 
 - **Snapshot:** `data/signor_human_snapshot.tsv.gz`, the website's "download all data" export (download date in `data/signor_human_snapshot_info.txt`). `tools/build_signor_snapshot.R` downloads a new one. It writes nothing when the export is incomplete or has lost more than 5% of its relations.
 - **Local search:** `signor_connect_local(ids, level)` in `R/signor_local.R` computes the three search modes below from the snapshot. Tests: `tests/test_signor_local.R`.
 - **Local–API drift check:** `tools/check_signor_local_vs_api.R` compares local and API results for 9 input sets (`tools/signor_drift_sets.csv`) at levels 1–3, all fields, plus the proteins SIGNOR knows, and writes the result to `review/signor_drift/`. If it reports differences, rebuild the snapshot and run it again; what remains on a fresh snapshot is a changed rule. Result of 2026-12-16: all 27 comparisons identical, same kinase universe (415).
 - **How fast SIGNOR changes:** between 2026-11-10 and 2026-12-16 it gained 110 relations, and the score of almost half the relations in the test sets changed.
 
-The pipeline itself still queries the API until the source switch is built (`plans/signor_local_network.md`, chunk 2).
+- **Source switch:** `signor_source = "local"` (default) or `"api"` in `run_signor_pipeline()` and `params` of `plot_networks.Rmd` (`signor_search()` in `R/signor_local.R`). Everything after the search is the same. Checked 2026-12-17 on the 4 review networks at spec 0.7 and 1: same nodes, edges and pathways CSVs and the same page from both sources, except the line that names the source. A local run with the SIGNOR server blocked gives the same files.
+- **Where it is stated:** the last line of the page, `signor_source` in `_pw_params.csv` (both with the date of the data), and `params.csv`. A run with `"api"` gets its own folder (`…_api`).
+- **Organism:** `organism = "human"` (default), `"mouse"` or `"rat"` selects SIGNOR's network of that organism. Only the human snapshot is in the repo; another one is built with `tools/build_signor_snapshot.R mouse`. The pathway test is human only (UKAdb and Reactome v2 have human UniProt IDs).
+
+### Compartments
+
+1. The website lookup for the network's nodes, when the page works and shows the same relations as the SIGNOR source.
+2. Otherwise `data/signor_compartments.csv`: 411 proteins, 312 of the 415 UKAdb kinases SIGNOR knows, taken from the 38 website lookups of 2026-10-21. In those lookups 356 proteins appear more than once, always with the same compartment, so a protein's compartment doesn't depend on the other proteins in the query. `tools/build_signor_compartments.R` adds the proteins of newer lookups.
+3. A node in neither is drawn in the cytoplasm and marked: `*` after its name, an explanation above the network, and `cytoplasm (not known)` in the nodes CSV.
+
+The website's search page has returned HTTP 500 since at least 2026-11-10 (last tried 2026-12-17), so compartments currently come from the table.
 
 ## SIGNOR search modes
 
@@ -110,7 +120,7 @@ Built by `signor_hybrid_network()` (`R/signor_hybrid.R`), rendered by the pipeli
 **Phenotype bridges happen:** in 190-103 `Control_Sg2TLR97 vs Sg1TLR99` (spec 0.7) LATS2 is now attached as PAK1 → F-actin_assembly → LATS2 (score-first beat the earlier PAK1 → NF2 → LATS2). The PCSF comparison numbers below predate this change.
 **Caveat:** SIGNOR types some drugs as `chemical` (e.g. sorafenib, anisomycin in the 190-103 level-2 response), so they pass as "metabolite" bridges. None was chosen in the example so far.
 
-**Drawing:** compartment bands as for connect (looked up on the website for the hybrid node set and cross-checked against the API connect result for that set). Input kinases are ellipses filled by Kinase Statistic, border by role (core grey, attached extra blue, module purple). Protein bridges are text only (visNetwork shape `text`, as the PCSF hidden nodes in networkPlot); complex = hexagon, protein family = rounded box, metabolite = diamond, RNA = triangle, with a legend. Each module is placed right of the main network in a dashed frame.
+**Drawing:** compartment bands as for connect (where they come from: "Compartments" above). Input kinases are ellipses filled by Kinase Statistic, border by role (core grey, attached extra blue, module purple). Protein bridges are text only (visNetwork shape `text`, as the PCSF hidden nodes in networkPlot); complex = hexagon, protein family = rounded box, metabolite = diamond, RNA = triangle, with a legend. Each module is placed right of the main network in a dashed frame.
 
 **Layout (all SIGNOR network HTMLs):** fixed, no physics, the same picture on every open (`signor_band_layout()` in `R/signor_connect.R`, settings in `SIGNOR_LAYOUT`).
 - y = the node's compartment band. Crowded bands get several rows, 110 px apart; the number of nodes per row is chosen so the drawing is about as wide as the canvas (width / height ≈ 1.75). Rows are interleaved, so every row spans the band.
@@ -133,10 +143,10 @@ status <- run_signor_pipeline(uka, result_path, spec_cutoff = 0.7, perc_cutoff =
                                      min_abs_statistic = 0.5)   # filters and other arguments of run_signor_networks()
 ```
 
-- **Which folders:** one per combination of `spec_cutoff` / `perc_cutoff` / `rank_uka_abs` (each can be a vector). `signor_folder_name()` puts only settings in the name that do something: `networks_signor_spec0.7`, `networks_signor_spec0.7_perc0.1_ukaabs1_tax9606_-1_score0.3_stat0.5`. `params.csv` lists all of them.
+- **Which folders:** one per combination of `spec_cutoff` / `perc_cutoff` / `rank_uka_abs` (each can be a vector). `signor_folder_name()` puts only settings in the name that do something: `networks_signor_spec0.7`, `networks_signor_spec0.7_perc0.1_ukaabs1_tax9606_-1_score0.3_stat0.5`. `_api` and `_mouse` / `_rat` are added for a SIGNOR source or organism other than the default. `params.csv` lists all of them.
 - **Which comparisons:** all comparisons in `uka`, independent of whether PCSF built a network for them.
-- **Failures (R27):** a comparison with < 2 input kinases is `skipped`; one where SIGNOR can't be reached is `failed`; both are listed in the returned status table (`status` in the notebook) and the loop continues. If even the list of SIGNOR-known proteins (needed for the background) can't be fetched, the whole SIGNOR step is reported as failed. PCSF outputs are never touched.
-- **Cache:** SIGNOR responses (relations, website compartments, known proteins, SIGNOR pathways) are cached in `tools::R_user_dir("signor", "cache")` (on Windows `%LOCALAPPDATA%/R/cache/R/signor`), never in the results tree. Delete it to re-query. A SIGNOR server error page (PHP error, returned with HTTP 200) fails the comparison and isn't cached.
+- **Failures (R27):** a comparison with < 2 input kinases is `skipped`; with `signor_source = "api"`, one where SIGNOR can't be reached is `failed`; both are listed in the returned status table (`status` in the notebook) and the loop continues. If even the list of SIGNOR-known proteins (needed for the background) can't be fetched, the whole SIGNOR step is reported as failed. PCSF outputs are never touched.
+- **Cache:** SIGNOR responses (website compartments, SIGNOR pathways; with `"api"` also relations and known proteins) are cached in `tools::R_user_dir("signor", "cache")` (on Windows `%LOCALAPPDATA%/R/cache/R/signor`), never in the results tree. Delete it to re-query. A SIGNOR server error page (PHP error, returned with HTTP 200) fails the comparison and isn't cached.
 
 ```
 results/<project>/networks_signor_<parameters>/     (e.g. networks_signor_spec0.7/)

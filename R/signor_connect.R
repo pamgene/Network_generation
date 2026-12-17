@@ -1,16 +1,16 @@
 # SIGNOR API access, relation rules and the network widget of the SIGNOR causal networks
 # (R/signor_pipeline.R).
 #
-# Uses only the SIGNOR REST API (https://signor.uniroma2.it, CC BY 4.0):
+# The SIGNOR REST API (https://signor.uniroma2.it, CC BY 4.0); the pipeline uses it only with
+# signor_source = "api", by default relations come from the snapshot (R/signor_local.R):
 #   getData.php?type=connect&level=1&proteins=<ids>  -- relations among the query proteins only
 #   getData.php?type=connect&level=2&proteins=<ids>  -- plus bridges (R/signor_hybrid.R)
 #   getPathwayData.php?description&relations         -- pathway table (R/signor_pathways.R)
-# Nothing of SIGNOR's own logic is re-implemented; the relations are taken as returned,
-# minus self-loops (IDA == IDB, e.g. autophosphorylation).
+# The relations are taken as returned, minus self-loops (IDA == IDB, e.g. autophosphorylation).
 #
 # Node compartments (extracellular / receptor / cytoplasm / nucleus) are not in the REST API;
 # they are read from the website's search result page (search_result.php, undocumented),
-# see signor_web_compartments().
+# see signor_web_compartments(), with a saved table as fallback (signor_compartment_table()).
 
 SIGNOR_BASE <- "https://signor.uniroma2.it/getData.php"
 SIGNOR_UA   <- "PamGene Network_generation SIGNOR prototype (R httr; www.pamgene.com)"
@@ -24,8 +24,8 @@ SIGNOR_COLS <- c("ENTITYA", "TYPEA", "IDA", "DATABASEA", "ENTITYB", "TYPEB", "ID
 # Response cache outside any results tree (pipeline outputs must not contain it).
 signor_cache_dir <- function() tools::R_user_dir("signor", which = "cache")
 
-signor_connect_url <- function(ids, level = 1) {
-  paste0(SIGNOR_BASE, "?type=connect&level=", level, "&proteins=", paste(sort(unique(ids)), collapse = ","))
+signor_connect_url <- function(ids, level = 1, organism = "human") {
+  paste0(SIGNOR_BASE, "?type=connect&level=", level, if (organism != "human") paste0("&organism=", SIGNOR_ORGANISMS[[organism]]), "&proteins=", paste(sort(unique(ids)), collapse = ","))
 }
 
 # GET `url`, cached in `cache_dir` under the MD5 of the URL (the URL holds the sorted input IDs).
@@ -79,7 +79,6 @@ signor_parse <- function(body) {
 }
 
 SIGNOR_SEARCH_URL <- "https://signor.uniroma2.it/search_result.php"
-COMPARTMENT_UNKNOWN <- "unknown (web lookup failed)"
 # Band order of the layered network, top to bottom, with band label and shading.
 COMPARTMENT_BANDS <- tibble::tribble(
   ~compartment,        ~label,                                   ~fill,
@@ -87,8 +86,7 @@ COMPARTMENT_BANDS <- tibble::tribble(
   "receptor",          "Receptor / membrane",                    "#fcefd9",
   "cytoplasm",         "Cytoplasm",                              "#fbfbe6",
   "nucleus",           "Nucleus",                                "#e6f3e6",
-  "phenotype",         "Phenotypes",                             "#f3e9f7",
-  COMPARTMENT_UNKNOWN, "Compartment unknown (web lookup failed)", "#eeeeee"
+  "phenotype",         "Phenotypes",                             "#f3e9f7"
 )
 
 # Compartments as the SIGNOR website draws them, from the "search" result page for `ids`
@@ -99,15 +97,15 @@ COMPARTMENT_BANDS <- tibble::tribble(
 # Only the extracted part is cached (the page is ~3 MB), under the MD5 of URL + form; a page
 # that cannot be parsed is not cached, so the next run tries again. Never throws: returns
 # list(ok, message, compartments = tibble(uniprot, compartment), relation_ids, url, retrieved).
-signor_web_compartments <- function(ids, cache_dir, multi = "connect", pause = 1, timeout = 120) {
+signor_web_compartments <- function(ids, cache_dir, multi = "connect", pause = 1, timeout = 120, organism = "human") {
   ids  <- sort(unique(ids))
-  form <- list(organism = "human", beta = "3.0", multi = multi, entity = paste(ids, collapse = ","))
-  key  <- digest::digest(paste(SIGNOR_SEARCH_URL, multi, form$entity), algo = "md5", serialize = FALSE)
+  form <- list(organism = organism, beta = "3.0", multi = multi, entity = paste(ids, collapse = ","))
+  key  <- digest::digest(paste(c(SIGNOR_SEARCH_URL, multi, if (organism != "human") organism, form$entity), collapse = " "), algo = "md5", serialize = FALSE)
   dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
   body_file <- file.path(cache_dir, paste0(key, "_web.txt"))
   meta_file <- file.path(cache_dir, paste0(key, "_web.json"))
   fail <- function(msg, retrieved = NA_character_) {
-    list(ok = FALSE, message = msg, compartments = tibble::tibble(uniprot = ids, compartment = COMPARTMENT_UNKNOWN),
+    list(ok = FALSE, message = msg, compartments = tibble::tibble(uniprot = character(), compartment = character()),
          relation_ids = character(), url = SIGNOR_SEARCH_URL, retrieved = retrieved)
   }
 
@@ -147,6 +145,12 @@ signor_web_compartments <- function(ids, cache_dir, multi = "connect", pause = 1
          compartment = dplyr::case_when(ids %in% ext ~ "extracellular", ids %in% rec ~ "receptor",
                                         ids %in% fac ~ "nucleus", TRUE ~ "cytoplasm")),
        relation_ids = strsplit(rel, ",", fixed = TRUE)[[1]], url = SIGNOR_SEARCH_URL, retrieved = retrieved)
+}
+
+# Saved compartments (data/signor_compartments.csv, written by tools/build_signor_compartments.R).
+signor_compartment_table <- function(file = "data/signor_compartments.csv") {
+  if (!file.exists(file)) return(tibble::tibble(uniprot = character(), compartment = character()))
+  readr::read_csv(file, show_col_types = FALSE, col_types = readr::cols(.default = "c"))
 }
 
 # Compares the web page's relation_list with the API's raw SIGNOR_IDs (self-loops included).
@@ -336,7 +340,7 @@ hybrid_node_legend <- function(shapes, roles, phenotype_min = NA) {
   br_shapes <- shapes[startsWith(roles, "bridge")]
   br <- dplyr::filter(BRIDGE_LEGEND, shape %in% br_shapes) %>%
     dplyr::mutate(color.background = BRIDGE_FILL, color.border = "#7a7a7a", borderWidth = 1,
-                  label = ifelse(shape == "text", "PROTEIN BRIDGE (text)", label))
+                  label = dplyr::if_else(shape == "text", "PROTEIN BRIDGE (text)", label))
   ph <- if ("phenotype" %in% roles) {
     tibble::tibble(label = sprintf("phenotype (\u2265 %s network kinases)", phenotype_min), shape = "star",
                    color.background = PHENOTYPE_FILL, color.border = "#7a7a7a", borderWidth = 1)
@@ -619,6 +623,8 @@ signor_network_widget <- function(nodes, edges, relations, colour_col, colour_la
   }
   hover <- apply(do.call(cbind, hover_lines), 1, function(r) paste(r[!is.na(r)], collapse = "<br>"))
   if (is.null(nodes$compartment)) nodes$compartment <- "cytoplasm"
+  not_known <- !(nodes$compartment_known %||% rep(TRUE, nrow(nodes)))   # drawn in the cytoplasm, marked *
+  nodes$mark <- ifelse(not_known, " *", "")
   if (is.null(nodes$module)) nodes$module <- NA_integer_
 
   # Fixed layout (no physics): compartment bands top to bottom, x from signor_band_layout().
@@ -631,11 +637,11 @@ signor_network_widget <- function(nodes, edges, relations, colour_col, colour_la
                   top = cumsum(dplyr::lag(h, default = 0)), y = top + h / 2)
   nodes <- signor_band_layout(nodes, edges, bands, per_row, lay)
   vn <- nodes %>%
-    dplyr::transmute(id = uniprot, label = name, x, y,
+    dplyr::transmute(id = uniprot, label = paste0(name, mark), x, y,
                      color.background = statistic_colours(.data[[colour_col]], limit),
                      color.border = "#404040",
                      title = sprintf("<b>%s</b> (%s)<br>%s<br>compartment: %s<br>degree: %d",
-                                     esc(name), uniprot, hover, esc(compartment), degree),
+                                     esc(name), uniprot, hover, paste0(esc(compartment), ifelse(nzchar(mark), " (not known)", "")), degree),
                      shape = "ellipse", font.color = "#000000")
   if (hybrid) {
     st <- hybrid_node_style(nodes, vn$color.background)
@@ -739,7 +745,8 @@ signor_network_widget <- function(nodes, edges, relations, colour_col, colour_la
       "display:inline-block; width:220px; height:12px; vertical-align:middle; margin:0 6px; border:1px solid #888; background:linear-gradient(to right, %s);",
       paste(stops, collapse = ","))),
     htmltools::span(sprintf("%.2f", limit)),
-    htmltools::span(style = "margin-left:12px;", "Edge: solid = direct, dashed = indirect. Click an edge for its evidence. Bands: compartments as drawn on the SIGNOR website.")
+    htmltools::span(style = "margin-left:12px;", "Edge: solid = direct, dashed = indirect. Click an edge for its evidence. Bands: compartments as drawn on the SIGNOR website."),
+    if (any(not_known)) htmltools::span("* = compartment not known, drawn in the cytoplasm.")
   )
 
   htmltools::tagList(

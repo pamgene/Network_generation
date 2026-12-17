@@ -168,7 +168,7 @@ This repo is the workspace that runs the analysis on new data. The SIGNOR code i
 ### How it works
 
 - **Main pipeline:** `run_network_pipeline()` in `R/network_pipeline.R`; its header lists which function does which step.
-- **SIGNOR step:** independent of networkGen and STRING. It queries SIGNOR (CC BY 4.0) and caches the responses in `tools::R_user_dir("signor", "cache")`.
+- **SIGNOR step:** independent of networkGen and STRING. It uses the copy of SIGNOR (CC BY 4.0) in `data/`, so it runs offline and gives the same result every time; `signor_source = "api"` asks the SIGNOR server instead. The last line of the network page names the source and its date.
 - **Heatmaps** (`networkPlot::plot_pathway_heatmaps()`) need two tables per comparison: the selected pathways with their hits, and the nodes with their kinase statistic.
 - **Repeating one step:** every step reads its input from the results folder; see the last chunk of `plot_networks.Rmd`.
 - **PCSF settings CSVs:** `Network_pathways/pathways_<comparison>_spec<x>.csv` holds all tested pathways with p < 0.1, the selected ones marked in `in_selector` (same columns as for SIGNOR); `_pw_params` the background and settings. Older folders have two tables: `_all` and the selected pathways only.
@@ -184,8 +184,9 @@ This repo is the workspace that runs the analysis on new data. The SIGNOR code i
 | `R/signor_connect.R` | SIGNOR API access + cache, relation filters, live filters of the page, edge rule, compartments, network widget and layout |
 | `R/signor_hybrid.R`, `tests/test_signor_hybrid.R` | SIGNOR network builder (core + extra kinases via one bridge each, phenotype terminals), see `docs/signor_networks.md` and `plans/signor_hybrid_network.md` |
 | `R/signor_input.R`, `R/signor_pathways.R`, `R/signor_pipeline.R`, `tests/test_signor_pipeline.R` | SIGNOR step of `plot_networks.Rmd`: input filter (mirrors networkGen `uka_top()`), pathways (by networkPlot), outputs into `networks_signor_<parameters>/` |
-| `R/signor_local.R`, `tests/test_signor_local.R` | SIGNOR's search modes computed from the SIGNOR snapshot (not yet used by the pipeline, see `plans/signor_local_network.md`) |
+| `R/signor_local.R`, `tests/test_signor_local.R` | SIGNOR's search modes computed from the SIGNOR snapshot, and the switch between snapshot and API |
 | `data/signor_human_snapshot.tsv.gz`, `data/signor_human_snapshot_info.txt` | SIGNOR snapshot: the downloaded human SIGNOR network, and its download date |
+| `data/signor_compartments.csv`, `tools/build_signor_compartments.R` | saved SIGNOR compartments, used when the website lookup fails, and the script that updates them |
 | `tools/build_signor_snapshot.R` | downloads a new SIGNOR snapshot; run by hand |
 | `tools/check_signor_local_vs_api.R`, `tools/signor_drift_sets.csv` | local–API drift check: is the snapshot still up to date? Run by hand from time to time; result in `review/signor_drift/` |
 | `tools/build_reactome_pathway_table.R` | rebuilds the Reactome v2 table and its annotation from the Reactome flat files and the Reactome ContentService; run by hand, not by the pipeline: `Rscript tools/build_reactome_pathway_table.R <reactome folder> [<release>]` |

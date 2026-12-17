@@ -12,7 +12,7 @@ Run chunk by chunk (R 4.3.0): set the parameters, check the comparisons, run the
 library(tidyverse)
 library(networkGen)
 library(networkPlot)
-for (f in c("network_runs", "signor_connect", "signor_hybrid", "signor_input", "signor_pathways",
+for (f in c("network_runs", "signor_connect", "signor_local", "signor_hybrid", "signor_input", "signor_pathways",
             "signor_pipeline", "network_pipeline")) {
   source(file.path("R", paste0(f, ".R")))
 }
@@ -47,6 +47,7 @@ params <- list(
   min_abs_statistic = 0,     # minimum |kinase statistic| of an input kinase; 0 = off
   min_edge_score    = 0,     # minimum SIGNOR score of a relation, e.g. 0.3; 0 = off
   tax_id            = NULL,  # systems a relation was observed in, e.g. c(9606, -1) = human + in vitro; NULL = all
+  signor_source     = "local",  # "local" = the SIGNOR copy in data/; "api" = ask the SIGNOR website now
 
   # PCSF networks
   b           = 1,           # higher b = bigger network

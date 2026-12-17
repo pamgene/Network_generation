@@ -1,5 +1,7 @@
 # SIGNOR hybrid network
 
+**Status:** finished; this is the method the SIGNOR networks use. What follows is in `plans/signor_local_network.md`. Where this plan calls the API, relations now come from the SIGNOR snapshot by default (ADR 0010).
+
 **Output folders changed on 2026-12-16 (ADR 0011):** where this plan says `<parameter folder>/causal_networks/`, read `networks_signor_<parameters>/` with `network/` and `pathways/`.
 
 ## 1. Goal

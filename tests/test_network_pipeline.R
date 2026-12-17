@@ -1,7 +1,7 @@
 # Tests of R/network_pipeline.R: result folders and SIGNOR heatmaps (no API, no PCSF run).
 # Run from the repo root with R 4.3.0: Rscript tests/test_network_pipeline.R
 suppressPackageStartupMessages(library(tidyverse))
-for (f in c("network_runs", "signor_connect", "signor_hybrid", "signor_input", "signor_pathways", "signor_pipeline", "network_pipeline"))
+for (f in c("network_runs", "signor_connect", "signor_local", "signor_hybrid", "signor_input", "signor_pathways", "signor_pipeline", "network_pipeline"))
   source(file.path("R", paste0(f, ".R")))
 failed <- 0
 check <- function(what, ok) {
@@ -28,7 +28,7 @@ params <- list(spec_cutoff = 0.7, perc_cutoff = 0, rank_uka_abs = TRUE, comparis
 dir <- signor_create_folder(out, 0.7); dir_stat <- signor_create_folder(out, 0.7, min_abs_statistic = 0.5)
 check("folder with network/, pathways/ and params.csv", setequal(list.files(dir), c("network", "pathways", "params.csv")))
 pv <- read_csv(file.path(dir_stat, "params.csv"), show_col_types = FALSE, col_types = "cc")
-check("params.csv has every setting", identical(pv$value, c("0.7", "0", "TRUE", "no filter", "0", "0.5")))
+check("params.csv has every setting", identical(pv$value, c("0.7", "0", "TRUE", "no filter", "0", "0.5", "local", "human")))
 
 # ---- SIGNOR heatmaps ----
 put <- function(dir, cmp, pws) {

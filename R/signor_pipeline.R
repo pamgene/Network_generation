@@ -8,8 +8,9 @@
 #     network/signor_net_<comparison>.html, _nodes.csv, _edges.csv
 #     pathways/signor_net_<comparison>_pathways.csv, _pw_params.csv
 #     pathways/heatmaps/*.png                         by plot_signor_heatmaps(), R/network_pipeline.R
-# and nothing else; SIGNOR responses are cached in signor_cache_dir(). Never calls networkGen.
-# Needs networkPlot and R/signor_connect.R, R/signor_hybrid.R, R/signor_input.R, R/signor_pathways.R.
+# and nothing else. Relations come from the SIGNOR snapshot in data/ (signor_source = "local") or from the
+# SIGNOR API ("api", responses cached in signor_cache_dir()). Never calls networkGen.
+# Needs networkPlot and R/signor_connect.R, R/signor_local.R, R/signor_hybrid.R, R/signor_input.R, R/signor_pathways.R.
 
 SIGNOR_NETWORK_DIR <- "network"
 SIGNOR_PATHWAY_DIR <- "pathways"
@@ -33,26 +34,30 @@ BRIDGE_ROLE_TYPES <- c("complex" = "complex", "proteinfamily" = "protein family"
 
 # Folder name of a SIGNOR parameter combination. Only settings that do something are in it: the
 # percentile cutoff (and what it ranks on) when there is one, and the optional filters tax_id,
-# min_edge_score and min_abs_statistic when used, so a filtered network never overwrites the unfiltered one.
+# min_edge_score and min_abs_statistic when used, and a SIGNOR source or organism other than the default,
+# so such a network never overwrites the normal one.
 signor_folder_name <- function(spec_cutoff, perc_cutoff = 0, rank_uka_abs = TRUE, tax_id = NULL, min_edge_score = 0,
-                               min_abs_statistic = 0) {
+                               min_abs_statistic = 0, signor_source = "local", organism = "human") {
   paste0("networks_signor_spec", format(spec_cutoff),
          if (perc_cutoff != 0) paste0("_perc", format(perc_cutoff), "_ukaabs", as.integer(rank_uka_abs)),
          if (!is.null(tax_id)) paste0("_tax", paste(dplyr::coalesce(as.character(tax_id), "none"), collapse = "_")),
          if (min_edge_score > 0) paste0("_score", format(min_edge_score)),
-         if (min_abs_statistic > 0) paste0("_stat", format(min_abs_statistic)))
+         if (min_abs_statistic > 0) paste0("_stat", format(min_abs_statistic)),
+         if (organism != "human") paste0("_", organism), if (signor_source != "local") paste0("_", signor_source))
 }
 
 # The folder of a parameter combination (arguments as signor_folder_name()), created with its
 # subfolders and params.csv.
 signor_create_folder <- function(result_path, spec_cutoff, perc_cutoff = 0, rank_uka_abs = TRUE, tax_id = NULL,
-                                 min_edge_score = 0, min_abs_statistic = 0) {
-  dir <- file.path(result_path, signor_folder_name(spec_cutoff, perc_cutoff, rank_uka_abs, tax_id, min_edge_score, min_abs_statistic))
+                                 min_edge_score = 0, min_abs_statistic = 0, signor_source = "local", organism = "human") {
+  dir <- file.path(result_path, signor_folder_name(spec_cutoff, perc_cutoff, rank_uka_abs, tax_id, min_edge_score, min_abs_statistic,
+                                                   signor_source, organism))
   for (d in file.path(dir, c(SIGNOR_NETWORK_DIR, SIGNOR_PATHWAY_DIR))) dir.create(d, recursive = TRUE, showWarnings = FALSE)
   readr::write_csv(tibble::tribble(~parameter, ~value,
     "spec_cutoff", format(spec_cutoff), "perc_cutoff", format(perc_cutoff), "rank_uka_abs", as.character(rank_uka_abs),
     "tax_id", if (is.null(tax_id)) "no filter" else paste(dplyr::coalesce(as.character(tax_id), "none"), collapse = ";"),
-    "min_edge_score", format(min_edge_score), "min_abs_statistic", format(min_abs_statistic)), file.path(dir, "params.csv"))
+    "min_edge_score", format(min_edge_score), "min_abs_statistic", format(min_abs_statistic),
+    "signor_source", signor_source, "organism", organism), file.path(dir, "params.csv"))
   dir
 }
 
@@ -69,7 +74,7 @@ signor_nodes_table <- function(net) {
                               role == "phenotype" ~ "phenotype",
                               type %in% BRIDGE_TYPES_PROTEIN ~ "bridge",
                               TRUE ~ paste0("bridge:", dplyr::coalesce(unname(BRIDGE_ROLE_TYPES[type]), type))),
-      compartment,
+      compartment = ifelse(compartment_known, compartment, paste(compartment, "(not known)")),
       kinase_statistic, specificity, degree)
 }
 
@@ -138,7 +143,7 @@ signor_write_html <- function(file, title, net, nodes_tab, enrichment, pathway_t
     htmltools::h2(title), htmltools::p(summary), widget,
     htmltools::h3("Drawn relations"), edges_dt,
     htmltools::p(style = "font-size: 85%; color: #555;",
-                 "Data: SIGNOR (signor.uniroma2.it, Lo Surdo et al., Nucleic Acids Res 2023), CC BY 4.0."))
+                 paste0("Data: ", net$source, " (signor.uniroma2.it, Lo Surdo et al., Nucleic Acids Res 2023), CC BY 4.0.")))
   # rendered through a throwaway Rmd in a temp folder: rmarkdown inlines every dependency into
   # one file (pandoc_self_contained_html on a hand-made page breaks the widget JSON)
   tmp <- tempfile("signor_html_"); dir.create(tmp)
@@ -159,9 +164,10 @@ run_signor_networks <- function(uka, result_path, spec_cutoff, perc_cutoff = 0, 
                                 comparisons = NULL, comparison_col = "Sgroup_contrast",
                                 min_n_hits = 3, min_pw_kin = 3, include_disease = "specific", pathway_table = NULL, signor_ids = NULL,
                                 cache_dir = signor_cache_dir(), min_kinases_per_phenotype = 2,
-                                max_phenotypes = 10, tax_id = NULL, min_edge_score = 0, min_abs_statistic = 0) {
+                                max_phenotypes = 10, tax_id = NULL, min_edge_score = 0, min_abs_statistic = 0,
+                                signor_source = "local", organism = "human") {
   if (is.null(comparisons)) comparisons <- sort(unique(stats::na.omit(signor_uka_scores(uka, comparison_col)$comparison)))
-  dir <- signor_create_folder(result_path, spec_cutoff, perc_cutoff, rank_uka_abs, tax_id, min_edge_score, min_abs_statistic)
+  dir <- signor_create_folder(result_path, spec_cutoff, perc_cutoff, rank_uka_abs, tax_id, min_edge_score, min_abs_statistic, signor_source, organism)
   status <- function(cmp, st, msg = "", ...) tibble::tibble(param_folder = basename(dir), comparison = cmp,
                                                           spec_cutoff = spec_cutoff, status = st, message = msg, ...)
   dplyr::bind_rows(lapply(comparisons, function(cmp) {
@@ -171,10 +177,10 @@ run_signor_networks <- function(uka, result_path, spec_cutoff, perc_cutoff = 0, 
       if (nrow(input) < 2) return(status(cmp, "skipped", sprintf("%d input kinase(s) with a UniProt ID", nrow(input)),
                                          n_input = nrow(input)))
       if (is.null(pathway_table)) pathway_table <- networkPlot::reactome_v2_pathway_table()
-      if (is.null(signor_ids)) signor_ids <- signor_uniprot_ids(cache_dir)
+      if (is.null(signor_ids)) signor_ids <- signor_known_proteins(signor_source, organism, cache_dir)
       net <- signor_hybrid_network(input, cache_dir, compartments = TRUE, terminal_phenotypes = TRUE,
                                    min_kinases_per_phenotype = min_kinases_per_phenotype, max_phenotypes = max_phenotypes,
-                                   tax_id = tax_id, min_edge_score = min_edge_score)
+                                   tax_id = tax_id, min_edge_score = min_edge_score, signor_source = signor_source, organism = organism)
       nodes_tab <- signor_nodes_table(net)
       enr <- signor_enrichment(nodes_tab, signor_ids, pathway_table, min_n_hits = min_n_hits, min_pw_kin = min_pw_kin,
                                include_disease = include_disease)
@@ -194,7 +200,8 @@ run_signor_networks <- function(uka, result_path, spec_cutoff, perc_cutoff = 0, 
                          tibble::add_row(parameter = "min_edge_score", value = format(min_edge_score),
                                          meaning = "minimum SIGNOR score of every relation used for the network; 0 = no threshold") %>%
                          tibble::add_row(parameter = "min_abs_statistic", value = format(min_abs_statistic),
-                                         meaning = "minimum absolute kinase statistic of an input kinase; 0 = no threshold"),
+                                         meaning = "minimum absolute kinase statistic of an input kinase; 0 = no threshold") %>%
+                         tibble::add_row(parameter = "signor_source", value = net$source, meaning = "where the SIGNOR relations come from"),
                        out[["parameters"]], na = "")
       signor_write_html(out[["html"]],
                         sprintf("SIGNOR network: %s (specificity \u2265 %s)", cmp, format(spec_cutoff)),
@@ -212,12 +219,16 @@ run_signor_networks <- function(uka, result_path, spec_cutoff, perc_cutoff = 0, 
 # The SIGNOR networks for every combination of the (vector) input filters; `...` (e.g. tax_id,
 # min_edge_score, min_abs_statistic) goes to run_signor_networks(). The pathway table (default Reactome v2)
 # and the proteins SIGNOR knows (signor_ids, for the background) are loaded once; if SIGNOR can't be
-# reached for them, one failed row is returned.
+# reached for them, one failed row is returned. signor_source = "local" needs no SIGNOR call for either.
 run_signor_pipeline <- function(uka, result_path, spec_cutoff, perc_cutoff = 0, rank_uka_abs = TRUE,
-                                pathway_table = NULL, signor_ids = NULL, cache_dir = signor_cache_dir(), ...) {
+                                pathway_table = NULL, signor_ids = NULL, cache_dir = signor_cache_dir(),
+                                signor_source = "local", organism = "human", ...) {
+  signor_source <- match.arg(signor_source, SIGNOR_SOURCES)
+  organism <- match.arg(organism, names(SIGNOR_ORGANISMS))
+  if (signor_source == "local") signor_snapshot(organism)   # stops with the builder command when it is missing
   if (is.null(pathway_table)) pathway_table <- networkPlot::reactome_v2_pathway_table()
   if (is.null(signor_ids)) {
-    signor_ids <- tryCatch(signor_uniprot_ids(cache_dir), error = function(e) {
+    signor_ids <- tryCatch(signor_known_proteins(signor_source, organism, cache_dir), error = function(e) {
       message("SIGNOR protein list unavailable: ", conditionMessage(e)); NULL })
   }
   if (is.null(signor_ids)) {
@@ -228,6 +239,6 @@ run_signor_pipeline <- function(uka, result_path, spec_cutoff, perc_cutoff = 0, 
   grid <- grid[!(grid$perc_cutoff == 0 & duplicated(grid[c("spec_cutoff", "perc_cutoff")])), ]   # nothing to rank for
   purrr::pmap_dfr(grid, function(spec_cutoff, perc_cutoff, rank_uka_abs) {
     run_signor_networks(uka, result_path, spec_cutoff, perc_cutoff, rank_uka_abs, pathway_table = pathway_table,
-                        signor_ids = signor_ids, cache_dir = cache_dir, ...)
+                        signor_ids = signor_ids, cache_dir = cache_dir, signor_source = signor_source, organism = organism, ...)
   })
 }

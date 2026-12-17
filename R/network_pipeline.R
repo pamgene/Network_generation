@@ -107,7 +107,8 @@ run_network_pipeline <- function(uka, result_path, params, networks = "signor", 
       uka, result_path, params$spec_cutoff, params$perc_cutoff, params$rank_uka_abs,
       comparison_col = params$comparison_col, min_n_hits = params$min_n_hits,
       include_disease = params$include_disease %||% "specific", tax_id = params$tax_id,
-      min_edge_score = params$min_edge_score %||% 0, min_abs_statistic = params$min_abs_statistic %||% 0))
+      min_edge_score = params$min_edge_score %||% 0, min_abs_statistic = params$min_abs_statistic %||% 0,
+      signor_source = params$signor_source %||% "local", organism = params$organism %||% "human"))
     for (d in made_folders(status$signor)) heat(paste("SIGNOR,", d), plot_signor_heatmaps(
       file.path(result_path, d), min_kinases = params$min_n_kin, layout = params$heatmap_layout, pair_groups = pair_groups))
   }

@@ -1,4 +1,4 @@
-# Tests of R/signor_local.R on a hand-built relation table (no API, no snapshot needed).
+# Tests of R/signor_local.R on a hand-built relation table (no API).
 # Run from the repo root with R 4.3.0: Rscript tests/test_signor_local.R
 suppressPackageStartupMessages(library(dplyr))
 source("R/signor_connect.R"); source("R/signor_local.R")
@@ -49,6 +49,30 @@ check("shifted columns are refused", fails(sub("YES", "protein", tsv(snap)), "DI
 check("an HTML error page is refused", fails("<html>\n<b>Fatal error</b>", "lacks column"))
 check("missing snapshot names the builder command",
       grepl("build_signor_snapshot.R mouse", try(signor_snapshot("mouse", tempdir()), silent = TRUE)))
+
+# ---- source switch and compartment fallback (real snapshot, no SIGNOR call) ----
+source("R/signor_hybrid.R"); source("R/signor_pathways.R"); source("R/signor_pipeline.R")
+signor_get <- function(url, ...) stop("SIGNOR API called: ", url)
+signor_web_compartments <- function(ids, ...) list(ok = FALSE, message = "website down")
+signor_compartment_table <- function() tibble(uniprot = "P04626", compartment = "receptor")
+input <- tibble(uniprot = c("P04626", "P12931", "P31749", "P42336"), kinase_name = uniprot, kinase_statistic = 1, specificity = 1)
+net <- signor_hybrid_network(input, tempfile())
+nt <- signor_nodes_table(net)
+check("local source builds a network without any SIGNOR call", nrow(nt) >= 4 && grepl("^SIGNOR snapshot of [0-9-]+ \\(human\\)$", net$source))
+check("website down: saved compartment when there is one", nt$compartment[nt$id == "P04626"] == "receptor")
+check("website down: otherwise cytoplasm, marked as not known", nt$compartment[nt$id == "P12931"] == "cytoplasm (not known)")
+w <- signor_network_widget(net$nodes, net$edges, net$relations, "kinase_statistic", "s", c(s = "kinase_statistic"))
+lab <- Filter(function(e) inherits(e, "visNetwork"), w)[[1]]$x$nodes$label
+check("the page marks these nodes with * and explains it",
+      sum(endsWith(lab, " *")) == sum(nt$compartment == "cytoplasm (not known)") && grepl("compartment not known, drawn in the cytoplasm", as.character(w[[1]])))
+check("the API is only used when asked for", grepl("SIGNOR API called", try(signor_hybrid_network(input, tempfile(), signor_source = "api"), silent = TRUE)))
+check("proteins SIGNOR knows come from the snapshot", length(signor_known_proteins()) > 5000)
+check("organism goes into the API query, human stays the default",
+      grepl("&organism=10090&", signor_connect_url("A", 1, "mouse")) && !grepl("organism", signor_connect_url("A", 1)))
+check("an organism without a snapshot stops with the builder command",
+      grepl("build_signor_snapshot.R mouse", try(run_signor_pipeline(NULL, tempdir(), 0.7, organism = "mouse"), silent = TRUE)))
+check("source and organism other than the default are in the folder name",
+      signor_folder_name(0.7, signor_source = "api") == "networks_signor_spec0.7_api" && signor_folder_name(1, organism = "mouse") == "networks_signor_spec1_mouse")
 
 cat(if (failed) paste(failed, "FAILED\n") else "ALL PASS\n")
 if (failed) quit(status = 1)

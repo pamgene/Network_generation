@@ -3,6 +3,7 @@
 #   "C:\Program Files\R\R-4.3.0\bin\Rscript.exe" tests/test_signor_pipeline.R
 suppressMessages(library(dplyr))
 source("R/signor_connect.R")
+source("R/signor_local.R")
 source("R/signor_hybrid.R")
 source("R/signor_input.R")
 source("R/signor_pathways.R")

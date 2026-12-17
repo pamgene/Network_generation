@@ -17,7 +17,7 @@ The SIGNOR network is built from a downloaded copy of SIGNOR (`data/signor_human
 
 ## Consequences
 
-- The relation source becomes a setting, `signor_source = "local"` (default) or `"api"`. Until that switch is built (`plans/signor_local_network.md`, chunk 2), the pipeline still uses the API.
+- The relation source becomes a setting, `signor_source = "local"` (default) or `"api"`. Built 2026-12-17; both sources gave the same review networks.
 - Runs are reproducible for a given snapshot. Someone has to refresh it: run the drift check from time to time, and the builder when it reports differences.
 - The snapshot adds about 7 MB to the repo per refresh.
-- Node compartments still come from the SIGNOR website, with a saved table as fallback (chunk 3).
+- Node compartments still come from the SIGNOR website, with a saved table as fallback (`data/signor_compartments.csv`).

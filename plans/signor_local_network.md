@@ -1,6 +1,6 @@
 # SIGNOR local network
 
-**Status:** accepted 2026-12-16. Chunk 1 is built and waits for review (S4); next is chunk 2.
+**Status:** accepted 2026-12-16. Chunk 1 approved 2026-12-17. Chunk 2 and the compartment fallback of chunk 3 are built and wait for review (S8). Open: compartments of the remaining kinases, once the SIGNOR website works again (S9).
 
 ## 1. Goal
 
@@ -21,7 +21,7 @@ How: take the relations from a **SIGNOR snapshot** (the downloaded SIGNOR networ
 - **Live filters in the HTML** (built 2026-12-16): |kinase statistic| slider, score slider and tax ID checkboxes, for trying a filter without re-rendering. It only hides; a re-render also looks for other bridges and recalculates the pathway statistics. `spec_cutoff` is not in the page, because it changes the input kinases.
 - **"Form complex" counts as stored** (tested 2026-11-10): a form-complex record ENTITYA → ENTITYB counts like any directed relation, (q, out) or (q, in). Of the four candidate counts, only "as stored" and "one undirected link" reproduced the API on 14 sets (8 random UKAdb-kinase sets of 10–80, plus 6 targeted). On 4 sets built to tell those two apart, only "as stored" matched. Counting form complex in both directions, or leaving it out, failed. The 4 deciding cases all have a complex as the query, so for kinase-only inputs the two readings give the same result.
 - **Kinase universe from the snapshot:** "kinases known to SIGNOR" is currently one `getUniprotIDs.php` call. In local mode it becomes the UniProt IDs in the snapshot, provided the drift check shows the two sets are equal. The pathway enrichment itself is already local (Reactome v2 in `data/`). `getPathwayData.php` is only used when SIGNOR pathways are chosen as the pathway set, and stays an API call.
-- **Compartments:** the website search page stays the source for the final node set. In addition, a saved **compartment table** for at least the UKAdb kinases goes into `data/`, built by script. According to the user guide, compartments come from SIGNOR's "manual annotation" of each entity, so they should not depend on the other IDs in the query. Not yet tested: the search page returned HTTP 500 on 2026-11-10 (S9).
+- **Compartments:** the website search page stays the source for the final node set. In addition, a saved **compartment table** for at least the UKAdb kinases goes into `data/`, built by script. Compartments don't depend on the other IDs in the query: in 38 saved lookups, 356 proteins appear more than once, always with the same compartment. The table is therefore built from the saved lookups.
 - **Unknown compartment default:** a node without a known compartment (website offline and not in the compartment table, typically a bridge) is drawn in the cytoplasm band and marked as "compartment not known". The HTML legend explains the mark. This replaces today's separate "Compartment unknown" band, which today takes *every* node when the lookup fails.
 - **Decision record:** ADR 0010 supersedes ADR 0001 ("SIGNOR via the REST API, no local copy"). ADR 0001 keeps its text; only its status changed, so the earlier decision and its reasons stay visible.
 
@@ -76,7 +76,7 @@ Project terms are in [CONTEXT.md](../CONTEXT.md). The component names used in th
 - R10: While `signor_source = "local"`, the kinase universe shall be UKAdb kinases ∩ UniProt IDs in the snapshot.
 
 ### Compartments
-- R11: The `CompartmentBuilder` (`tools/build_signor_compartments.R`) shall fetch website compartments for all UKAdb kinases (in batches, 1 s apart) and write `data/signor_compartments.csv` (`uniprot`, `compartment`, retrieval date). Extending it to all snapshot entities is decided after the batch-size test (S9).
+- R11: The `CompartmentBuilder` (`tools/build_signor_compartments.R`) shall write `data/signor_compartments.csv` (`uniprot`, `compartment`, retrieval date) from the saved website lookups, keeping proteins already in the table. Once the website works again, it shall also fetch the UKAdb kinases still missing (S9).
 - R12: The `SignorPipeline` shall take each node's compartment from the website lookup if it succeeds, otherwise from the compartment table.
 - R13: If a node's compartment is known from neither source, then the network HTML shall draw it in the cytoplasm band with a "compartment not known" mark, and the legend shall explain the mark. The nodes CSV shall say `compartment = cytoplasm (not known)`.
 
@@ -92,18 +92,18 @@ Project terms are in [CONTEXT.md](../CONTEXT.md). The component names used in th
 - S1 (R1): `tools/build_signor_snapshot.R`; run it and commit the snapshot + info file. **Done** (2026-12-16, 43,999 relations).
 - S2 (R2–R6): `R/signor_local.R`: `signor_snapshot()` (read, cached in the session) and `signor_connect_local(ids, level)`. Tests in `tests/` on a toy relation table: bridge with two inputs, with A → X + X → A, with duplicate records of one pair only (rejected), bridge–bridge relation returned, self-loops per level. **Done** (`tests/test_signor_local.R`).
 - S3 (R14): `tools/check_signor_local_vs_api.R`; run it on today's snapshot. **Done:** 27 of 27 comparisons identical to the API in all 28 fields; on the snapshot of 2026-11-10 it reports the relations added since.
-- S4: **USER checkpoint:** review the drift result, commit chunk 1.
+- S4: **USER checkpoint:** review the drift result, commit chunk 1. **Approved** (2026-12-17).
 
 ### Chunk 2: source switch and kinase universe
-- S5 (R7, R9, R10, R16): `signor_source` and `organism` in `run_signor_pipeline()` / `signor_hybrid_network()`; local kinase universe. The web-compartment cross-check compares against the same source's level 1.
-- S6 (R8): source line in the HTML.
-- S7: re-render the review set with `"local"` and `"api"`; outputs must be identical apart from the source line.
+- S5 (R7, R9, R10, R16): `signor_source` and `organism` in `run_signor_pipeline()` / `signor_hybrid_network()`; local kinase universe. The web-compartment cross-check compares against the same source's level 1. **Done** (`signor_search()`, `signor_known_proteins()` in `R/signor_local.R`).
+- S6 (R8): source line in the HTML. **Done**; also in `_pw_params.csv` and `params.csv`.
+- S7: re-render the review set with `"local"` and `"api"`; outputs must be identical apart from the source line. **Done** (spec 0.7 and 1); relations are sorted by SIGNOR ID so that row order and drawing match too.
 - S8: **USER checkpoint:** review, commit chunk 2.
 
 ### Chunk 3: compartments
-- S9 (R11): once the website search page works again (HTTP 500 on 2026-11-10): test it (does a kinase's compartment depend on the other IDs in the query? largest batch the page accepts?), then `tools/build_signor_compartments.R`; commit `data/signor_compartments.csv`.
-- S10 (R12, R13): fallback order + "not known" mark in layout, legend and nodes CSV; tests.
-- S11: re-render the review set once online and once with the website blocked.
+- S9 (R11): `tools/build_signor_compartments.R` on the saved lookups. **Done:** 411 proteins, 312 of 415 kinases. **Open:** once the website search page works again (still HTTP 500 on 2026-12-17): find the largest batch the page accepts and fetch the 103 missing kinases.
+- S10 (R12, R13): fallback order + "not known" mark in layout, legend and nodes CSV; tests. **Done.**
+- S11: re-render the review set once online and once with the website blocked. **Done** for blocked; online waits for the website.
 - S12 (R15): docs; **USER checkpoint**, then commit.
 
 ### Done ahead of chunk 1
@@ -129,4 +129,4 @@ Project terms are in [CONTEXT.md](../CONTEXT.md). The component names used in th
 - **Edge score as line width ("bolder"):** high-score edges dominate and cover the labels in dense networks; opacity makes them lighter instead.
 - **Filtering relations by `TAX_ID` = human by default** (available as an option): it would remove relations between human proteins that were observed in mouse, rat or in-vitro experiments, not foreign proteins.
 - **Counting "form complex" in both directions, or not at all, for bridges:** neither reproduced the API (tested 2026-11-10).
-- **Separate "Compartment unknown" band (current behaviour):** when the website lookup fails, it moves *every* node there, so the layout loses all bands.
+- **Separate "Compartment unknown" band:** when the website lookup failed, it moved *every* node there, so the layout loses all bands.
