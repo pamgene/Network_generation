@@ -2,6 +2,10 @@
 
 User guide: [readme.md](readme.md). Terms: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/).
 
+## Refreshing the SIGNOR data
+
+After downloading a new SIGNOR snapshot (`tools/build_signor_snapshot.R`), also run `tools/build_signor_compartments.R`: it fetches the compartments of proteins not yet in `data/signor_compartments.csv`. Without it, new proteins are drawn in the cytoplasm and marked `*`. Commit both data files together.
+
 ## Planned, not built yet
 
 - **Default pathways = selected in both** (user decision, 2026-12-16). Pathways selected from the network *and* directly from the UKA results should become the default. Now the default is network only, and `uka_pathways <- TRUE` in `plot_networks.Rmd` adds the UKA result separately; nothing combines the two yet. Remind the user when work on the pathway step starts. Why: [docs/pathway_enrichment_network_vs_uka.md](docs/pathway_enrichment_network_vs_uka.md).
